@@ -743,6 +743,28 @@ class TimerTests(unittest.TestCase):
         self.app.turn_off(AC)                  # away: fan not switched on
         self.assertEqual(self.states[FAN], 'off')
 
+    def set_time(self, n, kind, hhmm):
+        """Changes a timer time as the dashboard does (listeners are called)."""
+        self.app._change(f'input_datetime.timer_parents_ac_{n}_{kind}', hhmm + ':00')
+
+    def test_changing_a_time_switches_the_timer_on(self):
+        """Setting the on time switches its timer on; then it runs."""
+        self.set_time(1, 'on', '06:00')
+        self.assertEqual(self.states['input_boolean.timer_parents_ac_1'], 'on')
+        self.assertEqual(self.states['input_boolean.timer_parents_ac_2'], 'off')
+        self.at('06:00')
+        self.assertEqual(self.states[AC], 'on')
+
+    def test_equal_times_or_restart_do_not_switch_on(self):
+        """Both times 00:00 (not set) or unavailable after a restart: the timer stays off."""
+        self.set_time(2, 'on', '07:00')
+        self.app.turn_off('input_boolean.timer_parents_ac_2')   # switched off by hand
+        self.set_time(2, 'on', '00:00')                         # back to 00:00-00:00
+        self.assertEqual(self.states['input_boolean.timer_parents_ac_2'], 'off')
+        self.app._change('input_datetime.timer_parents_ac_3_on', 'unavailable')
+        self.app._change('input_datetime.timer_parents_ac_3_on', '05:00:00')
+        self.assertEqual(self.states['input_boolean.timer_parents_ac_3'], 'off')
+
     def test_device_with_its_own_number_of_timers(self):
         """A device listed as 'device: 1' gets one timer; the others keep `slots`."""
         light = 'light.parents_light'

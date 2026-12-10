@@ -8,6 +8,8 @@ helpers, named after the device's object id:
     input_datetime.timer_parents_ac_<n>_on    time to switch on (time only)
     input_datetime.timer_parents_ac_<n>_off   time to switch off (time only)
 At an enabled timer's "on" time the device is switched on, at its "off" time off.
+Changing a timer's "on" or "off" time switches that timer on (unless both times are equal,
+which means "not set"), so a time set on the dashboard is never forgotten disabled.
 While `away_switch` is on, "on" times are skipped ("off" times still run).
 
 Optional fan swap (`fans`, device -> fan): while input_boolean.fan_swap_<device name> is on,
@@ -45,6 +47,10 @@ class Mox_timers(hass.Hass):
         self.fans = dict(self.args.get('fans') or {})
         for device in self.fans:
             self.listen_state(self.device_changed, device)
+        for device in self.devices:  # a changed time switches its timer on
+            for n in range(1, self.device_slots[device] + 1):
+                for kind in ('on', 'off'):
+                    self.listen_state(self.time_changed, self.helper(device, n, kind), device=device, n=n)
         self.last_minute = None
         # Every 20 seconds, so a slow or skipped call never misses a minute; each minute runs once.
         self.run_every(self.check, "now", 20)
@@ -72,6 +78,23 @@ class Mox_timers(hass.Hass):
     def swap_switch(device):
         """The fan swap switch of a device, for example 'input_boolean.fan_swap_parents_ac'."""
         return f"input_boolean.fan_swap_{device.split('.', 1)[1]}"
+
+    def time_changed(self, entity, attribute, old, new, kwargs):
+        """
+            A timer's on or off time was changed: switch that timer on, if its two times differ.
+            Changes from or to unavailable/unknown (restarts) are ignored.
+        """
+        bad = (None, 'unavailable', 'unknown', '')
+        if old in bad or new in bad or old == new:
+            return
+        device, n = kwargs['device'], kwargs['n']
+        on_time = (self.get_state(self.helper(device, n, 'on')) or '')[:5]
+        off_time = (self.get_state(self.helper(device, n, 'off')) or '')[:5]
+        switch = self.helper(device, n)
+        if on_time == off_time or self.get_state(switch) == 'on':
+            return
+        self.turn_on(switch)
+        self.log(f"Timer {n}: {device} switched on ({on_time}-{off_time} set)", log="mox_log")
 
     def device_changed(self, entity, attribute, old, new, kwargs):
         """
